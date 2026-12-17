@@ -41,6 +41,7 @@ const Animation<Offset> _noSlide = AlwaysStoppedAnimation(Offset.zero);
 /// A horizontal scrollable, slider or text field under the pointer is deeper
 /// in the hit test, so it wins the arena and keeps the drag.
 mixin DragBackRouteMixin<T> on ModalRoute<T> {
+  NavigatorState? _gestureOwner;
   bool _dragBackActive = false;
   bool _dragBackHeld = false;
   Offset _dragBackOrigin = Offset.zero;
@@ -51,11 +52,15 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
   FocusNode? _focusBeforeDragBack;
 
   /// While true the route's own transition should follow the finger, through
-  /// the release until the route settles.
+  /// the release until it settles.
   bool get isDragBackActive => _dragBackActive;
 
   @protected
   bool get isDragBackHeld => _dragBackHeld;
+
+  // TransitionRoute.didPop turns the controller back. A route removed or
+  // replaced is no longer active either, but must not be driven out.
+  bool get _popped => !controller!.status.isForwardOrCompleted;
 
   @protected
   Offset get dragBackOrigin => _dragBackOrigin;
@@ -154,7 +159,7 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
             endsOnArrival: pops,
           )
           .then((_) {
-            if (_follower != null) {
+            if (_follower != null && (pops || !_popped)) {
               controller.value = target;
             }
           });
@@ -214,7 +219,7 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
   @protected
   void didStartDragBack() {}
 
-  /// Called once the route has settled after a drag back, popped or not.
+  /// Called once a drag back ends, as for [isDragBackActive].
   @protected
   void didEndDragBack() {}
 
@@ -236,6 +241,16 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
       textDirection: Directionality.of(context),
       child: child,
     );
+  }
+
+  // Ends a spring back that would keep writing the controller the pop reverses.
+  @override
+  bool didPop(T? result) {
+    final popped = super.didPop(result);
+    if (popped && _dragBackActive && !_dragBackHeld) {
+      _follower!.stop();
+    }
+    return popped;
   }
 
   @override
@@ -269,7 +284,8 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
         ? FocusManager.instance.primaryFocus
         : null;
     didStartDragBack();
-    navigator!.didStartUserGesture();
+    _gestureOwner = navigator!;
+    _gestureOwner!.didStartUserGesture();
   }
 
   void _handleFollow() => didFollowDragBack(_follower!.value);
@@ -285,30 +301,44 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
   }
 
   void _endDragBack(Offset velocity) {
-    final navigator = this.navigator!;
     _dragBackHeld = false;
     _follower!.stop();
     final pops = isCurrent
         ? popDisposition != RoutePopDisposition.doNotPop &&
               !willHandlePopInternally &&
               dragBackPops(_dragBackTranslation, velocity)
-        : !isActive;
+        : _popped;
     final settled = settleDragBack(pops: pops, velocity: velocity);
+    // A route that has left, popped or replaced, no longer stands between the
+    // pointers and the page to take them; one that springs back still does.
+    final left = !isActive;
+    if (left) _releaseGesture();
+    void finish() {
+      if (!_dragBackActive) return;
+      final follower = _follower;
+      // Popped while springing back: let go again, as a release that pops.
+      if (!left && follower != null && _popped) {
+        _endDragBack(follower.velocity);
+        return;
+      }
+      _finishDragBack();
+      _releaseGesture();
+    }
+
     if (settled == null) {
-      _finishDragBack(navigator);
+      finish();
     } else {
-      settled.whenComplete(() => _finishDragBack(navigator));
+      settled.whenComplete(finish);
     }
   }
 
-  void _finishDragBack(NavigatorState navigator) {
+  void _finishDragBack() {
     if (!_dragBackActive) {
       return;
     }
     _dragBackActive = false;
     _dragBackOverdrag.value = 0;
     didEndDragBack();
-    navigator.didStopUserGesture();
     _refocusAfterDragBack();
   }
 
@@ -329,8 +359,7 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
   }
 
   void _abortDragBack() {
-    final navigator = this.navigator;
-    if (!_dragBackActive || navigator == null) {
+    if (!_dragBackActive) {
       return;
     }
     _dragBackActive = false;
@@ -339,11 +368,22 @@ mixin DragBackRouteMixin<T> on ModalRoute<T> {
     _dragBackOverdrag.value = 0;
     _focusBeforeDragBack = null;
     didEndDragBack();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (navigator.mounted) {
-        navigator.didStopUserGesture();
-      }
-    });
+    _releaseGesture(afterFrame: true);
+  }
+
+  void _releaseGesture({bool afterFrame = false}) {
+    final owner = _gestureOwner;
+    if (owner == null) return;
+    _gestureOwner = null;
+    void release() {
+      if (owner.mounted) owner.didStopUserGesture();
+    }
+
+    if (afterFrame) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => release());
+    } else {
+      release();
+    }
   }
 }
 

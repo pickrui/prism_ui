@@ -4,8 +4,9 @@
 
 precision highp float;
 
-// The texture's size; the order of the rest is the order in which
-// _LiquidGlassLayer in lib/liquid_glass.dart writes them.
+// The texture's size. The floats are written in the order declared here:
+// through uShape by _uniformsToShape in lib/liquid_glass_capture.dart, then by
+// _look and _captureFrom in lib/liquid_glass.dart.
 uniform vec2 uSize;
 // Glass coordinates, in dp from its top left, of FlutterFragCoord: an origin,
 // then a scale per unit.
@@ -53,6 +54,9 @@ uniform vec2 uGlowSpread;
 // dp the color channels part along the rim, and the frost sigma the rim adds
 // at its edge, easing off across the bevel.
 uniform vec3 uEdge;
+// Straight color of what lies under a pane that reads content drawn alone, as
+// LiquidGlassStyle.ground.
+uniform vec3 uGround;
 // The highlight's share in a faint tail kRimTail long, how far its fall
 // round rounded ends goes from the tab bar's to iOS 27 controls', and its
 // share added as light rather than screened; then the line at the sides.
@@ -85,7 +89,9 @@ uniform vec4 uPillCenters[3];
 // but for the width of a pixel: no bevel, highlight, line or parted color.
 // Empty where the rim is to be worked out throughout.
 uniform vec4 uInner;
+uniform vec2 uContrastUv;
 uniform sampler2D uTexture;
+uniform sampler2D uContrast;
 
 out vec4 fragColor;
 
@@ -422,6 +428,15 @@ float shineAround(float turn) {
 }
 
 void main() {
+  if (uShape.x < 0.0) {
+    vec2 halfPane = vec2(-uShape.x, uShape.y) * 0.5;
+    vec4 behind = sampleBehind(halfPane)
+        + sampleBehind(halfPane * vec2(0.4, 0.6))
+        + sampleBehind(halfPane * vec2(1.6, 0.6))
+        + sampleBehind(halfPane * vec2(0.4, 1.4))
+        + sampleBehind(halfPane * vec2(1.6, 1.4));
+    fragColor = behind * 0.2;
+  } else {
   vec2 point = uFrame.xy + FlutterFragCoord().xy * uFrame.zw;
   vec2 halfSize = uShape.xy * 0.5;
   float halfMinor = min(halfSize.x, halfSize.y);
@@ -493,15 +508,21 @@ void main() {
   if (!inner && uEdge.y > 0.0 && inset < kPartReach) {
     // iOS 27 parts red from blue along the normal's mirror image, across it
     // at the sides and along it at the corners. Along the top and bottom the
-    // parting narrows from the rim to what it holds around the ends. Over
-    // clear glass a channel shows past the others, so the cover is the widest
-    // of them.
+    // parting narrows from the rim to what it holds around the ends. At the
+    // edge of content drawn alone a channel reaches past the others, so the
+    // cover is the widest of them and each channel short of it shows the
+    // ground for the rest; left empty it would composite as black.
     vec2 part = normal.yx * 0.5 * uEdge.y
         * (0.6 + 0.4 * abs(normal.y) * max(1.0 - inset / kPartHold, 0.0))
         * (1.0 - smoothstep(kPartHold, kPartReach, inset));
     vec4 red = sampleFrosted(point + shift + part, frost);
     vec4 blue = sampleFrosted(point + shift - part, frost);
-    base = vec4(red.r, base.g, blue.b, max(base.a, max(red.a, blue.a)));
+    vec3 covers = vec3(red.a, base.a, blue.a);
+    float widest = max(base.a, max(red.a, blue.a));
+    base = vec4(
+      vec3(red.r, base.g, blue.b) + (widest - covers) * uGround,
+      widest
+    );
   }
   if (uHaze > 0.0) {
     base = mix(base, sampleHaze(point + shift), uHaze);
@@ -516,12 +537,7 @@ void main() {
 
   float clash = 0.0;
   if (uGlow.w != 0.0) {
-    vec4 behind = sampleBehind(halfSize)
-        + sampleBehind(halfSize * vec2(0.4, 0.6))
-        + sampleBehind(halfSize * vec2(1.6, 0.6))
-        + sampleBehind(halfSize * vec2(0.4, 1.4))
-        + sampleBehind(halfSize * vec2(1.6, 1.4));
-    behind = veiled(behind * 0.2);
+    vec4 behind = veiled(texture(uContrast, uContrastUv));
     float behindLuma = dot(behind.rgb / max(behind.a, 1e-4), kLuma);
     clash = clamp(
       (sign(uGlow.w) * (dot(uTint.rgb, kLuma) - behindLuma) - 0.3) / 0.5,
@@ -572,10 +588,12 @@ void main() {
     }
   }
 
-  vec2 toGlow = point - uGlow.xy;
-  float reach = max(uGlowSpread.x * uGlowSpread.x, 1.0);
-  glass += uGlow.z * coverage
-      * mix(exp(-dot(toGlow, toGlow) / reach), 1.0, uGlowSpread.y);
+  if (uGlow.z > 0.0) {
+    vec2 toGlow = point - uGlow.xy;
+    float reach = max(uGlowSpread.x * uGlowSpread.x, 1.0);
+    glass += uGlow.z * coverage
+        * mix(exp(-dot(toGlow, toGlow) / reach), 1.0, uGlowSpread.y);
+  }
 
   // A pixel the rim crosses takes the bands it covers, as the rasterizer
   // weighs the rest by its coverage.
@@ -588,4 +606,5 @@ void main() {
   }
 
   fragColor = vec4(min(glass, vec3(coverage)), coverage);
+  }
 }

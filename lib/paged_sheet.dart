@@ -76,11 +76,7 @@ class PagedSheetRoute<T> extends PageRoute<T>
       (lifted: false, moving: false, shown: true, tracking: null);
 
   @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
+  Widget buildCardPage(BuildContext context) {
     final createSheetScroll = SheetScrollScope.of(context);
     if (createSheetScroll != null) {
       _sheetScroll ??= createSheetScroll();
@@ -212,11 +208,13 @@ class _NestedPagedSheetState extends State<NestedPagedSheet> {
 
   /// A pushed page's own pop scope gets its say before it goes.
   Future<void> _handlePop() async {
-    if (_hasPushedPages) {
-      await _navigatorKey.currentState!.maybePop();
+    final pages = _navigatorKey.currentState;
+    final exit = widget.onExit;
+    if (exit != null && !_hasPushedPages) {
+      exit();
       return;
     }
-    (widget.onExit ?? _close)();
+    if (pages != null && !await pages.maybePop() && mounted) _close();
   }
 
   void _handleClose() => unawaited(_handlePop());
@@ -224,7 +222,7 @@ class _NestedPagedSheetState extends State<NestedPagedSheet> {
   Future<void> _handleDismiss() async {
     final onDismiss = widget.onDismiss;
     if (onDismiss == null) {
-      _close();
+      await _handlePop();
       return;
     }
     await onDismiss(_hasPushedPages);

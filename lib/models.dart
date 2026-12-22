@@ -7,6 +7,11 @@ part 'generated/models.freezed.dart';
 
 @freezed
 abstract class IconButtonData with _$IconButtonData {
+  const IconButtonData._();
+
+  Glyph resolveGlyph({Glyph? selectedFallback}) =>
+      isSelected == true ? selectedGlyph ?? selectedFallback ?? glyph : glyph;
+
   const factory IconButtonData({
     required Glyph glyph,
     required VoidCallback? onPressed,
@@ -15,6 +20,7 @@ abstract class IconButtonData with _$IconButtonData {
 
     /// Non-null makes the button a toggle that shows this state.
     bool? isSelected,
+    Glyph? selectedGlyph,
 
     /// Non-null makes the button open these items as a menu.
     List<PopupMenuItem> Function()? menuItems,

@@ -55,15 +55,13 @@ uniform vec2 uGlowSpread;
 // at its edge, easing off across the bevel.
 uniform vec3 uEdge;
 // Straight color of what lies under a pane that reads content drawn alone, as
-// LiquidGlassStyle.ground.
-uniform vec3 uGround;
+// LiquidGlassStyle.ground. The last component selects corners (0), an
+// outline from uProfile (1) or the joined outline of uPills (2).
+uniform vec4 uGround;
 // The highlight's share in a faint tail kRimTail long, how far its fall
 // round rounded ends goes from the tab bar's to iOS 27 controls', and its
 // share added as light rather than screened; then the line at the sides.
 uniform vec4 uRim;
-// Above 0.5 the pane takes the outline of uProfile in place of its corners,
-// above 1.5 that of uPills.
-uniform float uOutlined;
 // The outline's distance from the center along 64 even turns, the first
 // toward +x and the rest toward +y, four to a vector.
 uniform vec4 uProfile[16];
@@ -89,7 +87,7 @@ uniform vec4 uPillCenters[3];
 // but for the width of a pixel: no bevel, highlight, line or parted color.
 // Empty where the rim is to be worked out throughout.
 uniform vec4 uInner;
-uniform vec2 uContrastUv;
+uniform vec3 uContrastUvFade;
 uniform sampler2D uTexture;
 uniform sampler2D uContrast;
 
@@ -461,9 +459,9 @@ void main() {
       lit ? kLine + uLight.y : 0.0,
       uShineLit[0].x > 0.0 ? uShineEnds[2].w : 0.0
     );
-    if (uOutlined > 1.5) {
+    if (uGround.w > 1.5) {
       gooGeometry(point, traced, inset, normal, edge);
-    } else if (uOutlined > 0.5) {
+    } else if (uGround.w > 0.5) {
       outlineGeometry(centered, inset, normal);
       edge = inset;
     } else {
@@ -520,7 +518,7 @@ void main() {
     vec3 covers = vec3(red.a, base.a, blue.a);
     float widest = max(base.a, max(red.a, blue.a));
     base = vec4(
-      vec3(red.r, base.g, blue.b) + (widest - covers) * uGround,
+      vec3(red.r, base.g, blue.b) + (widest - covers) * uGround.rgb,
       widest
     );
   }
@@ -537,7 +535,7 @@ void main() {
 
   float clash = 0.0;
   if (uGlow.w != 0.0) {
-    vec4 behind = veiled(texture(uContrast, uContrastUv));
+    vec4 behind = veiled(texture(uContrast, uContrastUvFade.xy));
     float behindLuma = dot(behind.rgb / max(behind.a, 1e-4), kLuma);
     clash = clamp(
       (sign(uGlow.w) * (dot(uTint.rgb, kLuma) - behindLuma) - 0.3) / 0.5,
@@ -605,6 +603,6 @@ void main() {
         * shineAcross(max(edge - pixel, 0.0), edge + pixel);
   }
 
-  fragColor = vec4(min(glass, vec3(coverage)), coverage);
+  fragColor = vec4(min(glass, vec3(coverage)), coverage) * uContrastUvFade.z;
   }
 }

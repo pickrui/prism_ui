@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -10,6 +11,16 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/test_app.dart';
 
 void main() {
+  test('the glass shader fits the Metal buffer limit', () {
+    final source = File('shaders/liquid_glass.frag').readAsStringSync();
+    final uniforms = RegExp(
+      r'^\s*uniform\s+(?!sampler)\w+\s+',
+      multiLine: true,
+    ).allMatches(source);
+    expect(uniforms, isNotEmpty);
+    expect(uniforms.length, lessThanOrEqualTo(31));
+  });
+
   test('corner curves lie on the superellipse the engine clips to', () {
     for (final (size, radius) in [
       (const Size(338, 62), 31.0),
